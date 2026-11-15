@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_STATE, deriveMood, decay, applyDeltas } from '../src/mood.js';
+import { DEFAULT_STATE, deriveMood, decay, applyDeltas, clockLine, AFFECTION_CEIL } from '../src/mood.js';
 
 const keys = ['mood', 'energy', 'clingy', 'hunger', 'thirst', 'grudge', 'affection'];
 
@@ -43,4 +43,24 @@ test('状态标记不超过单次 ±3 的缩放', () => {
   const s = { ...DEFAULT_STATE };
   applyDeltas(s, { mood: 99, grudge: -99 });
   for (const k of keys) assert.ok(s[k] >= 0 && s[k] <= 1);
+});
+
+test('全局好感 0.8 以上收益递减，0.9 封顶', () => {
+  const mid = { ...DEFAULT_STATE, affection: 0.5 };
+  applyDeltas(mid, { affection: 3 });
+  assert.ok(Math.abs(mid.affection - 0.59) < 1e-9);
+
+  const high = { ...DEFAULT_STATE, affection: 0.85 };
+  applyDeltas(high, { affection: 3 });
+  assert.ok(high.affection > 0.85);
+  assert.ok(high.affection - 0.85 < 0.05, '过软顶后收益应递减');
+
+  const edge = { ...DEFAULT_STATE, affection: 0.89 };
+  applyDeltas(edge, { affection: 3 });
+  assert.ok(edge.affection <= AFFECTION_CEIL + 1e-9);
+});
+
+test('时钟行带真实时间、星期和时段', () => {
+  assert.equal(clockLine(new Date(2026, 10, 15, 9, 5)), '【现在】09:05 周日（上午）');
+  assert.equal(clockLine(new Date(2026, 10, 15, 0, 30)), '【现在】00:30 周日（半夜）');
 });

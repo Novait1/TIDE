@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MemoryStore, createEpisode, strengthAt, scopeAllows } from '../src/memory.js';
+import { MemoryStore, createEpisode, strengthAt, scopeAllows, evictionScore, keywords, overlap } from '../src/memory.js';
 
 const now = Date.parse('2026-11-03T12:00:00Z');
 const mk = (over = {}) =>
@@ -57,4 +57,29 @@ test('召回有数量上限，并会记录次数', async () => {
   const hits = await store.recall({ text: '吃饭', key: 'private:1', limit: 3, now });
   assert.equal(hits.length, 3);
   for (const e of store.episodes) assert.ok(e.recalls >= 0 && e.recalls <= 1);
+});
+
+test('超过容量时按重要度加权淘汰，低价值老记忆先走', () => {
+  const t = now;
+  const store = new MemoryStore({ maxEpisodes: 3 });
+  const add = (text, importance, daysAgo = 0) =>
+    store.add(mk({ text, importance, at: t - daysAgo * 86400e3 }), { now: t });
+  add('低价值的老事', 1, 10);
+  add('中价值的老事', 3, 10);
+  add('很重要的老事', 5, 10);
+  add('新来的普通事', 2, 0);
+
+  assert.equal(store.episodes.length, 3);
+  assert.ok(!store.episodes.some((e) => e.text === '低价值的老事'));
+  assert.ok(store.episodes.some((e) => e.text === '很重要的老事'));
+});
+
+test('evictionScore 给高重要度更高权重', () => {
+  const a = mk({ importance: 1, at: now - 5 * 86400e3 });
+  const b = mk({ importance: 5, at: now - 5 * 86400e3 });
+  assert.ok(evictionScore(b, now) > evictionScore(a, now));
+});
+
+test('中文按二元组提取词元，长句也能算相关', () => {
+  assert.ok(overlap(keywords('周末一起看电影'), keywords('说好周末一起看电影的事')) > 0.5);
 });

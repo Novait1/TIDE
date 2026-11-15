@@ -3,6 +3,9 @@
 
 const DAY = 86400e3;
 
+/** 默认记忆上限；0 或负数表示不设上限。 */
+export const MAX_EPISODES = 1200;
+
 export function createEpisode({
   text,
   people = [],
@@ -38,6 +41,15 @@ export function strengthAt(ep, now = Date.now()) {
   return (ep.strength0 || 1) * 2 ** (-dt / H) + Math.min(0.5, 0.15 * Math.log(1 + (ep.recalls || 0)));
 }
 
+/**
+ * 淘汰排序用：在有效强度上给重要度加权。
+ * 避免被反复召回的老账挤掉新发生的重要事。imp3 权重 1.0，imp1 0.7，imp5 1.3。
+ */
+export function evictionScore(ep, now = Date.now()) {
+  const importance = Math.max(1, Math.min(5, Number(ep.importance) || 2));
+  return strengthAt(ep, now) * (1 + 0.15 * (importance - 3));
+}
+
 /** 敏感记忆是否允许在这个场景召回 */
 export function scopeAllows(ep, key, personIds = []) {
   if (!ep.sensitive) return true;
@@ -50,14 +62,29 @@ export function scopeAllows(ep, key, personIds = []) {
 }
 
 export class MemoryStore {
-  constructor({ episodes = [], embed = null } = {}) {
+  constructor({ episodes = [], embed = null, maxEpisodes = MAX_EPISODES } = {}) {
     this.episodes = episodes;
     this.embed = embed; // 可选：(text) => Promise<number[]>
+    this.maxEpisodes = maxEpisodes;
   }
 
-  add(ep) {
+  /**
+   * 加入一条记忆；超过上限时按 evictionScore 从高到低保留。
+   * 注意：淘汰会重排 this.episodes，顺序不再保证按时间。
+   */
+  add(ep, { now = Date.now() } = {}) {
     this.episodes.push(ep);
+    this.evictOverflow(now);
     return ep;
+  }
+
+  /** 裁剪到上限，返回被淘汰的条目 */
+  evictOverflow(now = Date.now()) {
+    if (!(this.maxEpisodes > 0) || this.episodes.length <= this.maxEpisodes) return [];
+    this.episodes.sort((a, b) => evictionScore(b, now) - evictionScore(a, now));
+    const evicted = this.episodes.slice(this.maxEpisodes);
+    this.episodes = this.episodes.slice(0, this.maxEpisodes);
+    return evicted;
   }
 
   /**
@@ -110,19 +137,30 @@ export class MemoryStore {
   }
 }
 
+const LATIN = /[a-z0-9_]+/g;
+const CJK_RUN = /[㐀-䶿一-鿿]+/g;
+
+/**
+ * 中英混排的词元：拉丁词整词，中文按二元组切。
+ * 中文没有空格，整句当一个词会让“相关”永远算不出来。
+ */
 export function keywords(s) {
-  return String(s || '')
-    .toLowerCase()
-    .split(/[\s，。！？、,.!?;；:：()（）\[\]【】"'“”‘’]+/)
-    .filter((w) => w.length >= 2);
+  const out = new Set();
+  const text = String(s || '').toLowerCase();
+  for (const w of text.match(LATIN) || []) out.add(w);
+  for (const run of text.match(CJK_RUN) || []) {
+    if (run.length === 1) out.add(run);
+    for (let i = 0; i + 1 < run.length; i++) out.add(run.slice(i, i + 2));
+  }
+  return out;
 }
 
+/** 重合度按两边词元数的几何平均归一，长句不会因为词多而吃亏。 */
 export function overlap(a, b) {
-  if (!a.length || !b.length) return 0;
-  const setB = new Set(b);
+  if (!a?.size || !b?.size) return 0;
   let hit = 0;
-  for (const w of new Set(a)) if (setB.has(w)) hit++;
-  return hit / Math.min(new Set(a).size, setB.size);
+  for (const k of a) if (b.has(k)) hit++;
+  return hit / Math.sqrt(a.size * b.size);
 }
 
 export function cosine(a, b) {

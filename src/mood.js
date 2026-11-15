@@ -74,12 +74,51 @@ const DELTA_SCALE = {
   thirst: 0.07,
 };
 
+export const AFFECTION_SOFT_CAP = 0.8;
+export const AFFECTION_CEIL = 0.9;
+
+/**
+ * 全局好感所有来源共用：0.8 以上收益递减，0.9 封顶。
+ * 别让几句好话把长期好感顶死。
+ */
+export function nudgeAffection(s, delta, { softCap = AFFECTION_SOFT_CAP, ceil = AFFECTION_CEIL } = {}) {
+  let d = Number(delta) || 0;
+  if (!d) return s;
+  if (d > 0) {
+    if (s.affection >= ceil) return s;
+    if (s.affection > softCap) d *= 0.25;
+    d = Math.min(d, ceil - s.affection);
+  } else {
+    d = Math.max(d, -s.affection);
+  }
+  s.affection = clamp01(s.affection + d);
+  return s;
+}
+
 /** 模型在回复里带的隐藏状态标记，例如 <state mood="+1" grudge="-2"/> */
 export function applyDeltas(s, deltas, scale = DELTA_SCALE) {
   for (const [k, v] of Object.entries(deltas || {})) {
     if (!(k in scale) || !Number.isFinite(Number(v))) continue;
     const n = Math.max(-3, Math.min(3, Number(v)));
+    // 好感走统一的软顶/封顶，和关系层记账保持一致
+    if (k === 'affection') {
+      nudgeAffection(s, n * scale[k]);
+      continue;
+    }
     s[k] = clamp01(s[k] + n * scale[k]);
   }
   return s;
+}
+
+/**
+ * 给提示用的真实时钟行。
+ * 精力低的时候模型会自己猜成深夜（中午说“这么晚了还不睡”），所以要显式喂时间。
+ */
+export function clockLine(now = new Date()) {
+  const d = now instanceof Date ? now : new Date(now);
+  const h = d.getHours();
+  const p = (x) => String(x).padStart(2, '0');
+  const dayPart =
+    h < 5 ? '半夜' : h < 11 ? '上午' : h < 14 ? '中午' : h < 18 ? '下午' : h < 23 ? '晚上' : '深夜';
+  return `【现在】${p(h)}:${p(d.getMinutes())} 周${'日一二三四五六'[d.getDay()]}（${dayPart}）`;
 }

@@ -1,12 +1,22 @@
 // 潮汐 · TIDE —— 把人格、情绪、好感、记忆、名单串成一条消息管线。
 
-import { DEFAULT_STATE, deriveMood, decay, applyDeltas, clamp01 } from './mood.js';
-import { MemoryStore, createEpisode } from './memory.js';
+import { DEFAULT_STATE, deriveMood, decay, applyDeltas, clamp01, clockLine } from './mood.js';
+import { MemoryStore, createEpisode, evictionScore } from './memory.js';
+import {
+  tierCandidates,
+  buildTierPrompt,
+  parseTierReply,
+  applyTierJudgement,
+} from './judge.js';
 import { DEFAULT_PERSONA, buildPersonaBlock } from './persona.js';
 import { replyChance, canInitiate } from './policy.js';
+import { parseTideReply, hasAnyDelta } from './tags.js';
 
-export { DEFAULT_STATE, deriveMood, decay, applyDeltas, clamp01 };
-export { MemoryStore, createEpisode };
+export { parseTideReply, hasAnyDelta } from './tags.js';
+
+export { DEFAULT_STATE, deriveMood, decay, applyDeltas, clamp01, clockLine };
+export { MemoryStore, createEpisode, evictionScore };
+export { tierCandidates, buildTierPrompt, parseTierReply, applyTierJudgement };
 export { DEFAULT_PERSONA, buildPersonaBlock };
 export { replyChance, canInitiate };
 
@@ -72,7 +82,7 @@ export class Tide {
 
     const prompt = [
       buildPersonaBlock(this.persona),
-      moodBlock(this.state, derived, person, fromOwner),
+      moodBlock(this.state, derived, person, fromOwner, now),
       memoryBlock(recalled),
       `【当前消息】\n${text}`,
     ]
@@ -90,7 +100,8 @@ export class Tide {
           scope: key,
           source: 'chat',
           at: now,
-        })
+        }),
+        { now }
       );
     }
     this.tick();
@@ -98,8 +109,9 @@ export class Tide {
   }
 }
 
-function moodBlock(s, d, person, fromOwner) {
+function moodBlock(s, d, person, fromOwner, now) {
   const parts = [
+    clockLine(now),
     `【此刻】社交电量 ${pct(d.social)}，烦躁 ${pct(d.irritability)}，依恋 ${pct(d.attachment)}。`,
   ];
   if (s.hunger > 0.65) parts.push('肚子饿了。');
@@ -123,37 +135,23 @@ function memoryBlock(recalled) {
 
 const pct = (v) => Math.round(clamp01(v) * 100);
 
-/** 解析模型回复里的隐藏标记：<state .../> 和 <remember ...>...</remember> */
+/**
+ * 兼容旧 API：解析 <state> 和 <remember>。
+ * 真正的解析在 tags.js：单引号、全角、未闭合标签和代码块都有兜底。
+ * 返回的 deltas 只包含实际出现的字段；没有状态标记时为 null。
+ */
 export function parseTags(text) {
-  let out = String(text || '');
-  let deltas = null;
-  const memories = [];
-
-  const sm = out.match(/<state\b([^>]*?)\/?>/i);
-  if (sm) {
-    deltas = {};
-    for (const key of ['mood', 'energy', 'clingy', 'grudge', 'affection', 'hunger', 'thirst']) {
-      const m = sm[1].match(new RegExp(`${key}\\s*=\\s*"?([+-]?\\d+(?:\\.\\d+)?)"?`, 'i'));
-      if (m) deltas[key] = Number(m[1]);
-    }
-    if (!Object.keys(deltas).length) deltas = null;
-    else out = out.replace(sm[0], '');
+  const parsed = parseTideReply(text);
+  const deltas = {};
+  for (const [k, v] of Object.entries(parsed.deltas || {})) {
+    if (Number(v)) deltas[k] = Number(v);
   }
-
-  out = out.replace(/<remember\b([^>]*)>([\s\S]*?)<\/remember>/gi, (_, attrs, body) => {
-    const attr = (name) => (attrs.match(new RegExp(`${name}\\s*=\\s*"([^"]*)"`, 'i')) || [])[1] || '';
-    const people = attr('who');
-    const weight = Number(attr('weight')) || 2;
-    memories.push({
-      text: body.trim(),
-      feel: attr('feel'),
-      importance: weight,
-      sensitive: /sensitive\s*=\s*"?true"?/i.test(attrs),
-      publicText: attr('public'),
-      people: people ? [{ id: people, name: people }] : [],
-    });
-    return '';
-  });
-
-  return { text: out.replace(/\n{3,}/g, '\n\n').trim(), deltas, memories };
+  return {
+    text: parsed.text,
+    deltas: hasAnyDelta(deltas) ? deltas : null,
+    memories: (parsed.memories || []).map((m) => ({
+      ...m,
+      people: m.who ? [{ id: m.who, name: m.who }] : [],
+    })),
+  };
 }

@@ -26,7 +26,12 @@
     "at": { "type": "number" },
     "strength0": { "type": "number" },
     "recalls": { "type": "integer", "minimum": 0 },
-    "lastRecall": { "type": "number" }
+    "lastRecall": { "type": "number" },
+    "invalid": { "type": "boolean", "description": "已被判为无效/遗忘，不再召回" },
+    "invalidAt": { "type": "number" },
+    "invalidReason": { "type": "string", "description": "例如 nightly-tier" },
+    "supersededBy": { "type": "string", "description": "被更新的事实取代" },
+    "tierJudgedAt": { "type": "number", "description": "夜间分级判断过、决定留下的时间" }
   },
   "additionalProperties": true
 }
