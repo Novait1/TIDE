@@ -117,3 +117,23 @@ test('personFromEvent 缺数据时兜底', () => {
   assert.equal(p.name, '1');
   assert.equal(p.warmth, 0);
 });
+
+test('<skip/> 时不发送消息，但仍算处理过', async () => {
+  const sent = [];
+  const event = {
+    post_type: 'message',
+    message_type: 'group',
+    group_id: 1,
+    user_id: 2,
+    message_id: 3,
+    sender: { nickname: '某人' },
+    message: [{ type: 'text', data: { text: '随便聊聊' } }],
+  };
+  const r = await handleOneBotEvent(event, {
+    tide: { handle: async () => ({ text: '', skip: true, mood: {}, recalled: 0 }) },
+    send: async (action, params) => sent.push({ action, params }),
+  });
+  assert.equal(r.handled, true);
+  assert.equal(r.skipped, true);
+  assert.equal(sent.length, 0);
+});

@@ -93,3 +93,59 @@ test('提示里带真实时钟，而不是让模型猜时间', async () => {
   await tide.handle({ text: '在吗', key: 'private:1' });
   assert.match(seen, /【现在】\d{2}:\d{2} 周[日一二三四五六]（/);
 });
+
+test('<skip/> 会被解析成 skip 标志并从正文里清掉', () => {
+  const a = parseTags('<skip/>');
+  assert.equal(a.skip, true);
+  assert.equal(a.text, '');
+  const b = parseTags('嗯<state mood="0"/><skip />');
+  assert.equal(b.skip, true);
+  assert.equal(b.text, '嗯');
+  const c = parseTags('普通回复');
+  assert.equal(c.skip, false);
+});
+
+test('humanizeText 清掉 Markdown 和助手套话', async () => {
+  const { humanizeText } = await import('../src/index.js');
+  assert.equal(humanizeText('**好呀**：\n- 第一点\n- 第二点'), '好呀：\n第一点\n第二点');
+  assert.equal(humanizeText('作为一个AI，我觉得这样不错。希望对你有帮助！'), '我觉得这样不错。');
+  const parsed = parseTags('**好呀**<state mood="1"/>');
+  assert.equal(parsed.text, '好呀');
+});
+
+test('状态提示用感受说话，不甩百分比仪表盘', async () => {
+  let seen = '';
+  const tide = new Tide({
+    llm: async (prompt) => {
+      seen = prompt;
+      return '嗯';
+    },
+    now: () => Date.parse('2026-12-16T13:00:00Z'),
+  });
+  await tide.handle({ text: '在吗', key: 'private:1', person: { id: '1', warmth: 0.7, resentment: 0.1 } });
+  assert.ok(!/社交电量\s*\d+/.test(seen), '不应出现百分比仪表盘');
+  assert.ok(!/\d+%/.test(seen));
+  assert.match(seen, /【此刻】/);
+  assert.match(seen, /普通聊天填 0/);
+  assert.match(seen, /长期印象不错/);
+});
+
+test('回复的 state 增量会轻轻染色对这个人的长期印象', async () => {
+  const nice = { id: 'u1', name: '某人', warmth: 0.2, resentment: 0.2, msgs: 0 };
+  const tide1 = new Tide({
+    llm: async () => '好呀<state affection="3"/>',
+    state: { affection: 0.5 },
+  });
+  await tide1.handle({ text: '今天陪你聊天', key: 'private:u1', person: nice });
+  assert.ok(nice.warmth > 0.2);
+  assert.ok(nice.resentment < 0.2, '好态度应消掉一点芥蒂');
+
+  const hurt = { id: 'u2', name: '某人', warmth: 0.2, resentment: 0, msgs: 0 };
+  const tide2 = new Tide({
+    llm: async () => '哼<state grudge="2"/>',
+    state: { affection: 0.5 },
+  });
+  await tide2.handle({ text: '惹你不高兴了', key: 'private:u2', person: hurt });
+  assert.ok(hurt.warmth < 0.2);
+  assert.ok(hurt.resentment > 0);
+});

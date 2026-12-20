@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.4.0 — 2026-12-20
+
+### Added
+
+- 对人的长期好感慢变量 `nudgeWarmth`：所有来源共用每日预算（+0.15 / −0.2），
+  0.8 以上收益递减、0.9 封顶（负向对称）。`applyStateToRelation` 把 `<state>` 隐式增量
+  轻轻落到对这个人的 warmth / 芥蒂上，委屈不再变成对所有人的怨气。
+- `recentLoops(loops, { forId, name, limit })`：取和某人还搁着、没了结的事（21 天内，按时间倒序）。
+- `MemoryStore.forget({ query, limit, allow })` / `correct(...)`：忘掉与更正记忆，
+  标 `invalid` / `supersededBy` 留审计、不再召回；`allow(ep)` 限制可改范围。
+- `<skip/>` 隐藏标记：`parseTideReply` / `parseTags` 返回 `skip`，OneBot 适配器收到后不发送。
+- `humanizeText`：去 AI 腔兜底，清掉 Markdown 排版和助手套话；解析回复时自动应用。
+
+### Changed
+
+- 心情/委屈增量加边界阻尼：越靠近 0 或 1 越难推（`dist²`），不会几句 `-1` 就钉死在边界。
+- 心情恢复 0.16 → 0.35/h，委屈衰减 0.07 → 0.15/h；芥蒂越高涨得越慢，好态度会消掉一点，
+  好感能抵消一部分芥蒂（`relationAttitude` 与提示块口径一致）。
+- 情绪提示块去掉百分比仪表盘，改感受句；补一句「普通聊天 `<state>` 填 0，别因为心情差继续扣分」。
+- 单测从 39 项增加到 55 项（新增 `test/relations.test.js`）。
+
 ## 0.3.0 — 2026-11-15
 
 ### Added

@@ -97,6 +97,7 @@ export class MemoryStore {
     const scored = [];
 
     for (const ep of this.episodes) {
+      if (ep.invalid || ep.supersededBy) continue;
       // 敏感记忆跨场景时只给公开版；没有公开版就不跨
       let view = ep;
       if (!scopeAllows(ep, key, personIds)) {
@@ -128,6 +129,53 @@ export class MemoryStore {
     return picks.map(({ score, view }) => ({ score, episode: view }));
   }
 
+  /**
+   * 忘掉匹配到的记忆（标记 invalid，不再召回；不直接删除，便于审计）。
+   * allow(ep) 用来限制可被忘掉的范围（例如只允许本人视角内的记忆）。
+   */
+  forget({ query, limit = 3, allow = null, now = Date.now() } = {}) {
+    const hits = matchEpisodes(this.episodes, query, Math.max(limit * 3, 12))
+      .filter((ep) => (typeof allow === 'function' ? allow(ep) : true))
+      .slice(0, limit);
+    for (const ep of hits) {
+      ep.invalid = true;
+      ep.invalidAt = now;
+      ep.invalidReason = String(query || '').slice(0, 40);
+    }
+    return hits;
+  }
+
+  /**
+   * 更正记忆：把匹配到的旧记忆标为 superseded，并写入一条更正后的新记忆。
+   * allow(ep) 同 forget，用来防止跨人/越权改记忆。
+   */
+  correct({ query, correction, key = '', allow = null, now = Date.now() } = {}) {
+    const text = String(correction || '').trim();
+    if (!text) return { old: [], ep: null };
+    const hits = matchEpisodes(this.episodes, query, 9)
+      .filter((ep) => (typeof allow === 'function' ? allow(ep) : true))
+      .slice(0, 3);
+    if (!hits.length) return { old: [], ep: null };
+    const base = hits[0];
+    const ep = createEpisode({
+      text,
+      scope: base.scope || key || '',
+      people: base.people || [],
+      feel: base.feel || '',
+      importance: Math.max(4, Number(base.importance) || 2),
+      sensitive: base.sensitive ?? false,
+      publicText: base.publicText || '',
+      source: 'correction',
+      at: now,
+    });
+    for (const old of hits) {
+      old.supersededBy = ep.id;
+      old.supersededAt = now;
+    }
+    this.add(ep, { now });
+    return { old: hits, ep };
+  }
+
   toJSON() {
     return { episodes: this.episodes };
   }
@@ -135,6 +183,57 @@ export class MemoryStore {
   static fromJSON(obj, opts = {}) {
     return new MemoryStore({ episodes: obj?.episodes || [], ...opts });
   }
+}
+
+function normalize(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[\s\p{P}]+/gu, '');
+}
+
+/** 按关键词/包含关系匹配记忆（给忘掉、更正用） */
+export function matchEpisodes(episodes, query, limit = 3) {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  const qn = normalize(q);
+  const qk = keywords(q);
+  return (episodes || [])
+    .filter((ep) => ep?.text && !ep.invalid && !ep.supersededBy)
+    .map((ep) => {
+      const tn = normalize(ep.text);
+      let s = overlap(keywords(ep.text), qk);
+      if (tn === qn) s += 0.8;
+      else if (qn.length >= 2 && (tn.includes(qn) || qn.includes(tn))) s += 0.5;
+      return { ep, s };
+    })
+    .filter((x) => x.s >= 0.35)
+    .sort((a, b) => b.s - a.s)
+    .slice(0, limit)
+    .map((x) => x.ep);
+}
+
+/**
+ * 主动消息 / 回想用：和某人还搁着、没了结的事。
+ * loops 是调用方传入的列表，每项形如 { text, at, with: { id, name } }。
+ */
+export function recentLoops(
+  loops = [],
+  { forId = '', name = '', limit = 5, now = Date.now(), maxAgeMs = 21 * DAY } = {}
+) {
+  const id = String(forId || '');
+  const nm = String(name || '');
+  return (Array.isArray(loops) ? loops : [])
+    .filter((l) => l && l.text && now - (l.at || now) < maxAgeMs)
+    .filter((l) => {
+      if (!id && !nm) return true;
+      const w = l.with || {};
+      if (id && String(w.id || '') === id) return true;
+      if (nm && w.name && (String(w.name) === nm || String(l.text).includes(nm))) return true;
+      return false;
+    })
+    .sort((a, b) => (b.at || 0) - (a.at || 0))
+    .slice(0, limit)
+    .map((l) => String(l.text || '').slice(0, 120));
 }
 
 const LATIN = /[a-z0-9_]+/g;

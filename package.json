@@ -1,6 +1,6 @@
 {
   "name": "tide-persona-runtime",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "潮汐 · A time-layered personality runtime for chat agents.",
   "type": "module",
   "main": "src/index.js",

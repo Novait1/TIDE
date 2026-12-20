@@ -31,6 +31,7 @@
     "invalidAt": { "type": "number" },
     "invalidReason": { "type": "string", "description": "例如 nightly-tier" },
     "supersededBy": { "type": "string", "description": "被更新的事实取代" },
+    "supersededAt": { "type": "number" },
     "tierJudgedAt": { "type": "number", "description": "夜间分级判断过、决定留下的时间" }
   },
   "additionalProperties": true

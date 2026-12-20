@@ -55,9 +55,9 @@ export function decay(s, { hours, awake = true } = {}) {
   );
   s.energy = clamp01(s.energy - (s.hunger * 0.004 + s.thirst * 0.003) * h);
 
-  s.mood = clamp01(s.mood + (0.55 - s.mood) * Math.min(1, 0.16 * h));
+  s.mood = clamp01(s.mood + (0.55 - s.mood) * Math.min(1, 0.35 * h));
   s.clingy = clamp01(s.clingy + (0.5 - s.clingy) * Math.min(1, 0.2 * h));
-  s.grudge = clamp01(s.grudge * Math.exp(-0.07 * h));
+  s.grudge = clamp01(s.grudge * Math.exp(-0.15 * h));
   s.affection = clamp01(s.affection + (0.55 - s.affection) * Math.min(1, 0.01 * h));
 
   // updated 由调用方设置，方便注入时钟/回放
@@ -100,12 +100,27 @@ export function applyDeltas(s, deltas, scale = DELTA_SCALE) {
   for (const [k, v] of Object.entries(deltas || {})) {
     if (!(k in scale) || !Number.isFinite(Number(v))) continue;
     const n = Math.max(-3, Math.min(3, Number(v)));
+    let dv = n * scale[k];
     // 好感走统一的软顶/封顶，和关系层记账保持一致
     if (k === 'affection') {
-      nudgeAffection(s, n * scale[k]);
+      nudgeAffection(s, dv);
       continue;
     }
-    s[k] = clamp01(s[k] + n * scale[k]);
+    // 心情和委屈越靠近边界越难推：快见底时继续扣、快顶满时继续加都会被压低，
+    // 免得连续几句 -1 就把心情钉死在 0、委屈钉死在 1。
+    if (k === 'mood' || k === 'grudge') {
+      const towardHigh = n > 0;
+      const dist =
+        k === 'mood'
+          ? towardHigh
+            ? 1 - s.mood
+            : s.mood
+          : towardHigh
+            ? 1 - s.grudge
+            : s.grudge;
+      dv *= clamp01(dist) ** 2;
+    }
+    s[k] = clamp01(s[k] + dv);
   }
   return s;
 }

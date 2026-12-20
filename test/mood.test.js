@@ -64,3 +64,21 @@ test('时钟行带真实时间、星期和时段', () => {
   assert.equal(clockLine(new Date(2026, 10, 15, 9, 5)), '【现在】09:05 周日（上午）');
   assert.equal(clockLine(new Date(2026, 10, 15, 0, 30)), '【现在】00:30 周日（半夜）');
 });
+
+test('心情和委屈靠近边界时增量递减，不会几句话就钉死', () => {
+  const low = { ...DEFAULT_STATE, mood: 0.05 };
+  applyDeltas(low, { mood: -3 });
+  assert.ok(0.05 - low.mood < 0.01, `贴底时仍扣太多: ${low.mood}`);
+
+  const high = { ...DEFAULT_STATE, grudge: 0.95 };
+  applyDeltas(high, { grudge: 3 });
+  assert.ok(high.grudge - 0.95 < 0.01, `委屈快满时仍涨太多: ${high.grudge}`);
+});
+
+test('心情恢复和委屈消退比旧版快', () => {
+  const s = { ...DEFAULT_STATE, mood: 0.1, grudge: 1 };
+  const cur = { ...s };
+  decay(cur, { hours: 1, awake: true });
+  assert.ok(cur.mood > 0.1 + (0.55 - 0.1) * 0.3, `恢复过慢: ${cur.mood}`);
+  assert.ok(cur.grudge < Math.exp(-0.1), `委屈消退过慢: ${cur.grudge}`);
+});

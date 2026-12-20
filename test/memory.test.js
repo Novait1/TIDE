@@ -83,3 +83,42 @@ test('evictionScore 给高重要度更高权重', () => {
 test('中文按二元组提取词元，长句也能算相关', () => {
   assert.ok(overlap(keywords('周末一起看电影'), keywords('说好周末一起看电影的事')) > 0.5);
 });
+
+test('recentLoops 按人、按时间筛选没了结的事', async () => {
+  const { recentLoops } = await import('../src/memory.js');
+  const loops = [
+    { text: '答应下次给他带奶茶', at: now, with: { id: 'u1', name: '阿明' } },
+    { text: '说好周末一起看电影', at: now - 1000, with: { id: 'u2', name: '小红' } },
+    { text: '很久以前的旧事', at: now - 30 * 86400e3, with: { id: 'u1', name: '阿明' } },
+  ];
+  assert.deepEqual(recentLoops(loops, { forId: 'u1', now }), ['答应下次给他带奶茶']);
+  assert.equal(recentLoops(loops, { name: '小红', now }).length, 1);
+  assert.equal(recentLoops(loops, { now }).length, 2);
+});
+
+test('忘掉记忆带 allow 过滤，忘掉的不再被召回', async () => {
+  const a = mk({ text: '一起吃了火锅', scope: 'private:u1', people: [{ id: 'u1' }] });
+  a.id = 'a';
+  const b = mk({ text: '一起吃了烧烤', scope: 'private:u2', people: [{ id: 'u2' }] });
+  b.id = 'b';
+  const store = new MemoryStore({ episodes: [a, b] });
+  const hits = store.forget({ query: '一起吃', allow: (ep) => ep.scope === 'private:u1', now });
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].id, 'a');
+  assert.equal(hits[0].invalid, true);
+  const recalled = await store.recall({ text: '吃', key: 'private:u1', now });
+  assert.ok(!recalled.some((r) => r.episode.id === 'a'));
+});
+
+test('更正记忆会替换旧记忆，新记忆重要度更高', async () => {
+  const old = mk({ text: '他喜欢喝咖啡', scope: 'private:u1', people: [{ id: 'u1' }] });
+  old.id = 'old';
+  const store = new MemoryStore({ episodes: [old] });
+  const r = store.correct({ query: '咖啡', correction: '他其实不喝咖啡，喜欢喝茶', now });
+  assert.equal(r.old.length, 1);
+  assert.equal(r.old[0].supersededBy, r.ep.id);
+  assert.equal(r.ep.source, 'correction');
+  assert.ok(r.ep.importance >= 4);
+  const recalled = await store.recall({ text: '咖啡 茶', key: 'private:u1', now });
+  assert.ok(recalled.every((x) => x.episode.id !== 'old'));
+});

@@ -7,6 +7,27 @@ function zeroDeltas() {
   return Object.fromEntries(KEYS.map((k) => [k, 0]));
 }
 
+/**
+ * 去 AI 腔兜底：清掉模型偶尔漏出来的 Markdown 排版和助手套话。
+ * 只做轻量替换，不碰正常聊天内容。
+ */
+export function humanizeText(text) {
+  return String(text || '')
+    .replace(/^\s*```[a-z]*\s*$/gim, '')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+    .replace(/__([^_\n]+)__/g, '$1')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/^\s*[-*•]\s+/gm, '')
+    .replace(/作为一个(?:AI|人工智能|语言模型)[，,、：:\s]*/gi, '')
+    .replace(/希望(?:这)?能?帮(?:到|助到?)你[。!！~～]*/g, '')
+    .replace(/希望对你有帮助[。!！~～]*/g, '')
+    .replace(/如果你还有其他(?:问题|需要)[^。\n]*[。]?/g, '')
+    .replace(/总的来说[，,]\s*/g, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n');
+}
+
 function attr(attrs, key) {
   const re = new RegExp(
     `${key}\\s*(?:=|＝|:)\\s*(?:"([^"]*)"|“([^”]*)”|'([^']*)'|‘([^’]*)’|([^\\s/>]+))`,
@@ -27,11 +48,16 @@ function numAttr(attrs, key) {
 
 export function parseTideReply(input) {
   const src = typeof input === 'string' ? input : String(input ?? '');
-  const out = { text: src, deltas: zeroDeltas(), memories: [] };
+  const out = { text: src, deltas: zeroDeltas(), memories: [], skip: false };
   if (!src) return out;
 
   try {
     let text = src;
+    // <skip/>：模型选择不回（群聊里尤其有用），正文应当留空
+    const skipRe = /<\s*skip\b[^>]*\/?>/gi;
+    if (/<\s*skip\b/i.test(text)) out.skip = true;
+    text = text.replace(skipRe, '');
+    text = text.replace(/<\s*skip\b[\s\S]*$/i, '');
     const stateRe = /<\s*state\b([^>]*?)(?:\/\s*>|>)/gi;
     let m;
     let foundState = false;
@@ -71,18 +97,16 @@ export function parseTideReply(input) {
     text = text.replace(/<\s*\/\s*(?:state|remember)\s*>/gi, '');
 
     // 模型常把标签包在代码块里，清掉只剩 ``` 的空行
-    out.text = text
-      .replace(/^\s*```[a-z]*\s*$/gim, '')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim();
+    out.text = humanizeText(text.replace(/\n{3,}/g, '\n\n')).trim();
   } catch {
     // 兜底：解析器自己出错时，至少把成对的标签去掉，保住正文
     out.text = src
-      .replace(/<\s*(?:state|remember)\b[^>\n]*\/?>/gi, '')
+      .replace(/<\s*(?:state|remember|skip)\b[^>\n]*\/?>/gi, '')
       .replace(/<\s*\/\s*(?:state|remember)\s*>/gi, '')
       .trim();
     out.deltas = zeroDeltas();
     out.memories = [];
+    out.skip = /<\s*skip\b/i.test(src);
   }
   return out;
 }

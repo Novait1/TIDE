@@ -96,6 +96,10 @@ export async function handleOneBotEvent(
     isGroup: msg.isGroup,
     fromOwner: [...ownerIds].map(String).includes(String(msg.userId)),
   });
+  // <skip/>：模型选择不回，但状态和记忆已经照常落下
+  if (out.skip || !String(out.text || '').trim()) {
+    return { handled: true, skipped: true, reply: '', mood: out.mood, recalled: out.recalled };
+  }
   await replyOneBot(send, msg, out.text, { quote });
   return { handled: true, reply: out.text, mood: out.mood, recalled: out.recalled };
 }
