@@ -1,5 +1,7 @@
 # 潮汐 · TIDE
 
+简体中文 | [English](README.en.md)
+
 > 给聊天 Agent 的一套按时间尺度分层的人格运行时。
 > A time-layered personality runtime for chat agents.
 
